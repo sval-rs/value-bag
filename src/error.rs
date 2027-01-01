@@ -59,7 +59,15 @@ mod error_support {
     use super::*;
     use crate::std::error;
 
-    impl error::Error for Error {}
+    impl error::Error for Error {
+        fn source(&self) -> Option<&(dyn error::Error + 'static)> {
+            match self.inner {
+                #[cfg(feature = "alloc")]
+                Inner::Boxed(ref err) => err.source(),
+                _ => None,
+            }
+        }
+    }
 }
 
 #[cfg(all(feature = "alloc", feature = "error-core"))]
@@ -91,5 +99,42 @@ mod std_support {
         fn from(err: io::Error) -> Self {
             Error::boxed(err)
         }
+    }
+}
+
+#[cfg(all(test, feature = "alloc", feature = "error-core"))]
+mod tests {
+    use super::*;
+    use crate::std::{
+        error::{self, Error as _},
+        string::ToString,
+    };
+
+    #[test]
+    fn boxed_error_keeps_source() {
+        #[derive(Debug)]
+        struct Outer(fmt::Error);
+
+        impl fmt::Display for Outer {
+            fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("outer")
+            }
+        }
+
+        impl error::Error for Outer {
+            fn source(&self) -> Option<&(dyn error::Error + 'static)> {
+                Some(&self.0)
+            }
+        }
+
+        let err = Error::boxed(Outer(fmt::Error));
+
+        assert_eq!("outer", err.to_string());
+        assert!(err.source().unwrap().is::<fmt::Error>());
+    }
+
+    #[test]
+    fn msg_has_no_source() {
+        assert!(Error::msg("a message").source().is_none());
     }
 }
